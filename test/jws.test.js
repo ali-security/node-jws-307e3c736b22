@@ -424,3 +424,273 @@ test('jws.isValid', function (t) {
   t.same(jws.isValid(valid), true);
   t.end();
 });
+
+test('Streaming sign: HMAC with empty secret buffer', function (t) {
+  const dataStream = readstream('data.txt');
+  const secret = Buffer(0);
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+    secret: secret
+  });
+  dataStream.pipe(sig.payload);
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify');
+    t.end();
+  }).sign();
+});
+
+test('Streaming sign: HMAC with empty secret string', function (t) {
+  const dataStream = readstream('data.txt');
+  const secret = '';
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+    secret: secret
+  });
+  dataStream.pipe(sig.payload);
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify');
+    t.end();
+  }).sign();
+});
+
+test('Streaming sign: HMAC with undefined secret', function (t) {
+  try {
+    jws.createSign({
+      header: { alg: 'HS256' },
+      secret: undefined
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming sign: HMAC with null secret', function (t) {
+  try {
+    jws.createSign({
+      header: { alg: 'HS256' },
+      secret: null
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming verify: HMAC with empty secret buffer', function (t) {
+  const secret = Buffer(0);
+  jws.createVerify({
+    signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+    algorithm: 'HS256',
+    secret: secret
+  }).on('done', function (valid, decoded) {
+    t.ok(valid);
+    t.same(decoded.payload, readfile('data.txt'));
+    t.end();
+  }).verify();
+});
+
+test('Streaming verify: HMAC with empty secret string', function (t) {
+  const secret = '';
+  jws.createVerify({
+    signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+    algorithm: 'HS256',
+    secret: secret
+  }).on('done', function (valid, decoded) {
+    t.ok(valid);
+    t.same(decoded.payload, readfile('data.txt'));
+    t.end();
+  }).verify();
+});
+
+test('Streaming verify: HMAC with undefined secret', function (t) {
+  try {
+    jws.createVerify({
+      signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+      algorithm: 'HS256',
+      secret: undefined
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+test('Streaming verify: HMAC with null secret', function (t) {
+  try {
+    jws.createVerify({
+      signature: 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60',
+      algorithm: 'HS256',
+      secret: null
+    });
+    t.fail('should have errored');
+    t.end();
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+    t.end();
+  }
+});
+
+// Signed with an empty HMAC key, e.g. by an attacker whose `kid` makes the
+// application's secret lookup come back empty.
+const EMPTY_KEY_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.b25lLCB0d28sIHRocmVlCg.V1oQ0aq6FgAoe7C2TORtYpQAbYzJoFNFZlJkTlF1e60';
+
+test('Streaming verify: token signed with an empty key, undefined secret, no algorithm', function (t) {
+  t.plan(2);
+  const verifier = jws.createVerify({
+    signature: EMPTY_KEY_TOKEN,
+    secret: undefined
+  });
+  verifier.on('done', function (valid) {
+    t.notOk(valid, 'should not verify');
+  });
+  t.notOk(verifier.verify(), 'should not verify');
+});
+
+test('Streaming sign: HMAC without a secret option, nothing written to the secret stream', function (t) {
+  var sig;
+  try {
+    sig = jws.createSign({
+      header: { alg: 'HS256' },
+      payload: 'oh hey'
+    });
+  } catch (error) {
+    t.fail('should not throw before a secret can be streamed');
+    return t.end();
+  }
+  sig.on('done', function () {
+    t.fail('should not sign with an empty key');
+  });
+  try {
+    sig.sign();
+    t.fail('should have errored');
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+  }
+  t.end();
+});
+
+test('Streaming verify: HMAC without a secret option, nothing written to the secret stream', function (t) {
+  var verifier;
+  try {
+    verifier = jws.createVerify({
+      algorithm: 'HS256',
+      signature: EMPTY_KEY_TOKEN
+    });
+  } catch (error) {
+    t.fail('should not throw before a secret can be streamed');
+    return t.end();
+  }
+  verifier.on('done', function () {
+    t.fail('should not verify with an empty key');
+  });
+  try {
+    verifier.verify();
+    t.fail('should have errored');
+  } catch (error) {
+    t.equal(error.name, 'TypeError');
+    t.equal(error.message, 'secret must be a string or buffer or a KeyObject');
+  }
+  t.end();
+});
+
+test('Streaming verify: HMAC secret stream ended without data is an empty secret', function (t) {
+  t.plan(2);
+  const verifier = jws.createVerify({ signature: EMPTY_KEY_TOKEN });
+  verifier.on('done', function (valid) {
+    t.ok(valid, 'should verify with the empty secret');
+  });
+  verifier.secret.end();
+  const pinned = jws.createVerify({ algorithm: 'HS256', signature: EMPTY_KEY_TOKEN });
+  pinned.on('done', function (valid) {
+    t.ok(valid, 'should verify with algorithm and the empty secret');
+  });
+  pinned.secret.end();
+});
+
+test('Streaming sign: HMAC secret stream ended without data is an empty secret', function (t) {
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+    payload: 'oh hey'
+  });
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', ''), 'should verify with the empty secret');
+    t.end();
+  });
+  sig.secret.end();
+});
+
+test('Streaming sign: HMAC, secret written to the secret stream', function (t) {
+  const dataStream = readstream('data.txt');
+  const secret = 'shhhhh';
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+  });
+  dataStream.pipe(sig.payload);
+
+  process.nextTick(function () {
+    sig.secret.end(secret);
+  });
+
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify with algorithm');
+    t.notOk(jws.verify(signature, 'HS256', ''), 'should not verify with an empty secret');
+    t.same(jws.decode(signature).payload, readfile('data.txt'), 'got all the data');
+    t.end();
+  });
+});
+
+test('Streaming sign: HMAC, secret piped into the secret stream', function (t) {
+  const secretStream = readstream('data.txt');
+  const sig = jws.createSign({
+    header: { alg: 'HS256' },
+    payload: 'oh hey'
+  });
+  secretStream.pipe(sig.secret);
+  sig.on('done', function (signature) {
+    t.ok(jws.verify(signature, 'HS256', readfile('data.txt')), 'should verify with algorithm');
+    t.end();
+  });
+});
+
+test('Streaming verify: HMAC, secret written to the secret stream', function (t) {
+  const secret = 'shhhhh';
+  const signature = jws.sign({
+    header: { alg: 'HS256' },
+    payload: 'oh hey',
+    secret: secret
+  });
+  const verifier = jws.createVerify({ algorithm: 'HS256' });
+  verifier.signature.end(signature);
+  verifier.on('done', function (valid, decoded) {
+    t.ok(valid, 'should verify');
+    t.same(decoded.payload, 'oh hey');
+    t.end();
+  });
+  verifier.secret.end(secret);
+});
+
+test('Streaming verify: HMAC, secret piped into the secret stream, no algorithm', function (t) {
+  const signature = jws.sign({
+    header: { alg: 'HS256' },
+    payload: 'oh hey',
+    secret: readfile('data.txt')
+  });
+  const verifier = jws.createVerify({ signature: signature });
+  readstream('data.txt').pipe(verifier.secret);
+  verifier.on('done', function (valid) {
+    t.ok(valid, 'should verify');
+    t.end();
+  });
+});

@@ -110,6 +110,44 @@ function isAllowedHeaderAlgorithm(algorithm, secretOrKey) {
   return true;
 }
 
+const MSG_INVALID_SECRET = 'secret must be a string or buffer or a KeyObject';
+
+function isHmacAlgorithm(algorithm) {
+  return algoFamily(algorithm) === 'hs';
+}
+
+function headerAlgorithm(jwsSig) {
+  const header = headerFromJWS(toString(jwsSig));
+  return header ? header.alg : undefined;
+}
+
+// A streaming signer or verifier only has an HMAC secret when one was passed
+// as an option (an empty string or buffer included), or when its secret
+// stream was written to or ended. Without one, the HMAC would be computed
+// with an empty key, so a token signed with an empty key would verify, e.g.
+// when the secret lookup for the token comes back empty.
+// See https://github.com/advisories/GHSA-869p-cjfg-cm3x (CVE-2025-65945).
+function trackSecret(jwsStream, secret) {
+  function supplied() {
+    jwsStream.secretSupplied = true;
+  }
+  jwsStream.secretSupplied = secret != null;
+  jwsStream.secret.once('data', supplied);
+  jwsStream.secret.once('close', supplied);
+}
+
+// A secret option that is passed but empty (e.g. `secret: lookupSecret()`
+// coming back undefined) is rejected right away. A secret left out of the
+// options can still be written to the secret stream later.
+function checkSecretOption(opts, secret, algorithm, keys) {
+  if (secret != null || !isHmacAlgorithm(algorithm))
+    return;
+  for (var i = 0; i < keys.length; i++) {
+    if (keys[i] in opts)
+      throw new TypeError(MSG_INVALID_SECRET);
+  }
+}
+
 function signatureFromJWS(jwsSig) {
   return jwsSig.split('.')[2];
 }
@@ -177,11 +215,16 @@ function jwsDecode(jwsSig, opts) {
 }
 
 function SignStream(opts) {
-  const secret = opts.secret||opts.privateKey||opts.key;
+  var secret = opts.secret;
+  secret = secret == null ? opts.privateKey : secret;
+  secret = secret == null ? opts.key : secret;
+  checkSecretOption(opts, secret, opts.header && opts.header.alg,
+    ['secret', 'privateKey', 'key']);
   const secretStream = new DataStream(secret);
   this.readable = true;
   this.header = opts.header;
   this.secret = this.privateKey = this.key = secretStream;
+  trackSecret(this, secret);
   this.payload = new DataStream(opts.payload);
   this.secret.once('close', function () {
     if (!this.payload.writable && this.readable)
@@ -195,6 +238,8 @@ function SignStream(opts) {
 }
 util.inherits(SignStream, Stream);
 SignStream.prototype.sign = function sign() {
+  if (!this.secretSupplied && isHmacAlgorithm(this.header && this.header.alg))
+    throw new TypeError(MSG_INVALID_SECRET);
   const signature = jwsSign({
     header: this.header,
     payload: this.payload.buffer,
@@ -209,11 +254,16 @@ SignStream.prototype.sign = function sign() {
 
 function VerifyStream(opts) {
   opts = opts || {};
-  const secretOrKey = opts.secret||opts.publicKey||opts.key;
+  var secretOrKey = opts.secret;
+  secretOrKey = secretOrKey == null ? opts.publicKey : secretOrKey;
+  secretOrKey = secretOrKey == null ? opts.key : secretOrKey;
+  checkSecretOption(opts, secretOrKey, opts.algorithm,
+    ['secret', 'publicKey', 'key']);
   const secretStream = new DataStream(secretOrKey);
   this.readable = true;
   this.algorithm = opts.algorithm;
   this.secret = this.publicKey = this.key = secretStream;
+  trackSecret(this, secretOrKey);
   this.signature = new DataStream(opts.signature);
   this.secret.once('close', function () {
     if (!this.signature.writable && this.readable)
@@ -226,10 +276,22 @@ function VerifyStream(opts) {
   }.bind(this));
 }
 util.inherits(VerifyStream, Stream);
+
+function verifyStreamSignature(verifier) {
+  const jwsSig = verifier.signature.buffer;
+  const secretOrKey = verifier.key.buffer;
+  if (verifier.algorithm) {
+    if (!verifier.secretSupplied && isHmacAlgorithm(verifier.algorithm))
+      throw new TypeError(MSG_INVALID_SECRET);
+    return jwsVerify(jwsSig, verifier.algorithm, secretOrKey);
+  }
+  if (!verifier.secretSupplied && isHmacAlgorithm(headerAlgorithm(jwsSig)))
+    return false;
+  return jwsVerify(jwsSig, secretOrKey);
+}
+
 VerifyStream.prototype.verify = function verify() {
-  const valid = this.algorithm
-    ? jwsVerify(this.signature.buffer, this.algorithm, this.key.buffer)
-    : jwsVerify(this.signature.buffer, this.key.buffer);
+  const valid = verifyStreamSignature(this);
   const obj = jwsDecode(this.signature.buffer);
   this.emit('done', valid, obj);
   this.emit('data', valid);
