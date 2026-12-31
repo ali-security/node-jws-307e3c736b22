@@ -61,14 +61,26 @@ const signature = jws.sign({
 });
 ```
 
-## jws.verify(signature, secretOrKey)
+## jws.verify(signature, [algorithm,] secretOrKey)
 
 (Synchronous) Returns`true` or `false` for whether a signature matches a
 secret or key.
 
-`signature` is a JWS Signature. `secretOrKey` is a string or
-buffer containing either the secret for HMAC algorithms, or the PEM
-encoded public key for RSA and ECDSA.
+`signature` is a JWS Signature. `algorithm` is a value found in
+`jws.ALGORITHMS`. `secretOrKey` is a string or buffer containing either
+the secret for HMAC algorithms, or the PEM encoded public key for RSA and
+ECDSA.
+
+Passing `algorithm` is recommended: the signature is then checked with
+that algorithm only, and is not valid when the `alg` field of its header
+is anything else. When `algorithm` is passed but empty, an error with the
+code `MISSING_ALGORITHM` is thrown.
+
+Without `algorithm` the `alg` field of the header is used, with two
+restrictions so a token cannot pick a weaker algorithm than the key it is
+verified with: a token with `alg` `none` does not verify when a
+`secretOrKey` is passed, and a token with an HMAC `alg` does not verify
+when `secretOrKey` is a PEM encoded key.
 
 
 ## jws.decode(signature)
@@ -125,10 +137,12 @@ Returns a new VerifyStream object.
 Options:
 
 * `signature`
+* `algorithm`
 * `key` || `publicKey` || `secret`
 
-All options expect a string or a buffer when the value is known ahead of
-time, or a stream for convenience.
+`algorithm` is optional but recommended; it is used as the `algorithm`
+argument of `jws.verify`. All other options expect a string or a buffer
+when the value is known ahead of time, or a stream for convenience.
 
 Example
 ```js
@@ -137,12 +151,13 @@ Example
 jws.createVerify({
   publicKey: pubKeyStream,
   signature: sigStream,
+  algorithm: 'RS256',
 }).on('done', function(verified, obj) {
   // ...
 });
 
 // is equivilant to this:
-const verifier = jws.createVerify();
+const verifier = jws.createVerify({ algorithm: 'RS256' });
 pubKeyStream.pipe(verifier.publicKey);
 sigStream.pipe(verifier.signature);
 verifier.on('done', function(verified, obj) {

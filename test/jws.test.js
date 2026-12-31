@@ -40,7 +40,8 @@ const CURVES = {
 
 BITS.forEach(function (bits) {
   test('HMAC using SHA-'+bits+' hash algorithm', function (t) {
-    const header = { alg: 'HS'+bits, typ: 'JWT' };
+    const alg = 'HS'+bits;
+    const header = { alg: alg, typ: 'JWT' };
     const payload = {name: 'oh hey', value: ['one', 2, 3]};
     const secret = 'sup';
     const jwsObj = jws.sign({
@@ -51,6 +52,9 @@ BITS.forEach(function (bits) {
     const parts = jws.decode(jwsObj);
     t.ok(jws.verify(jwsObj, secret), 'should verify');
     t.notOk(jws.verify(jwsObj, 'something else'), 'should not verify');
+    t.ok(jws.verify(jwsObj, alg, secret), 'should verify with algorithm');
+    t.notOk(jws.verify(jwsObj, alg, 'something else'), 'should not verify with non-matching secret');
+    t.notOk(jws.verify(jwsObj, 'RS'+bits, secret), 'should not verify with non-matching algorithm');
     t.same(parts.payload, payload, 'should match payload');
     t.same(parts.header, header, 'should match header');
     t.end();
@@ -59,7 +63,8 @@ BITS.forEach(function (bits) {
 
 BITS.forEach(function (bits) {
   test('RSASSA using SHA-'+bits+' hash algorithm', function (t) {
-    const header = { alg: 'RS'+bits };
+    const alg = 'RS'+bits;
+    const header = { alg: alg };
     const payload = {name: 'oh hey', value: ['one', 2, 3]};
     const privateKey = rsaPrivateKey;
     const publicKey = rsaPublicKey;
@@ -72,6 +77,9 @@ BITS.forEach(function (bits) {
     const parts = jws.decode(jwsObj, { json: true });
     t.ok(jws.verify(jwsObj, publicKey), 'should verify');
     t.notOk(jws.verify(jwsObj, wrongPublicKey), 'should not verify');
+    t.ok(jws.verify(jwsObj, alg, publicKey), 'should verify with algorithm');
+    t.notOk(jws.verify(jwsObj, alg, wrongPublicKey), 'should not verify with non-matching public key');
+    t.notOk(jws.verify(jwsObj, 'HS'+bits, publicKey), 'should not verify with non-matching algorithm');
     t.same(parts.payload, payload, 'should match payload');
     t.same(parts.header, header, 'should match header');
     t.end();
@@ -81,7 +89,8 @@ BITS.forEach(function (bits) {
 BITS.forEach(function (bits) {
   const curve = CURVES[bits];
   test('ECDSA using P-'+curve+' curve and SHA-'+bits+' hash algorithm', function (t) {
-    const header = { alg: 'ES'+bits };
+    const alg = 'ES'+bits;
+    const header = { alg: alg };
     const payload = 'oh hey';
     const privateKey = ecdsaPrivateKey['256'];
     const publicKey = ecdsaPublicKey['256'];
@@ -94,6 +103,9 @@ BITS.forEach(function (bits) {
     const parts = jws.decode(jwsObj);
     t.ok(jws.verify(jwsObj, publicKey), 'should verify');
     t.notOk(jws.verify(jwsObj, wrongPublicKey), 'should not verify');
+    t.ok(jws.verify(jwsObj, alg, publicKey), 'should verify with algorithm');
+    t.notOk(jws.verify(jwsObj, alg, wrongPublicKey), 'should not verify with non-matching public key');
+    t.notOk(jws.verify(jwsObj, 'HS'+bits, publicKey), 'should not verify with non-matching algorithm');
     t.same(parts.payload, payload, 'should match payload');
     t.same(parts.header, header, 'should match header');
     t.end();
@@ -101,7 +113,8 @@ BITS.forEach(function (bits) {
 });
 
 test('No digital signature or MAC value included', function (t) {
-  const header = { alg: 'none' };
+  const alg = 'none';
+  const header = { alg: alg };
   const payload = 'oh hey';
   const jwsObj = jws.sign({
     header: header,
@@ -109,7 +122,10 @@ test('No digital signature or MAC value included', function (t) {
   });
   const parts = jws.decode(jwsObj);
   t.ok(jws.verify(jwsObj), 'should verify');
-  t.ok(jws.verify(jwsObj, 'anything'), 'should still verify');
+  t.notOk(jws.verify(jwsObj, 'anything'), 'should not verify an unsigned token when a key is supplied');
+  t.ok(jws.verify(jwsObj, alg, undefined), 'should verify with algorithm');
+  t.ok(jws.verify(jwsObj, alg, 'anything'), 'should still verify with algorithm');
+  t.notOk(jws.verify(jwsObj, 'HS256', 'anything'), 'should not verify with non-matching algorithm');
   t.same(parts.payload, payload, 'should match payload');
   t.same(parts.header, header, 'should match header');
   t.end();
@@ -125,6 +141,7 @@ test('Streaming sign: HMAC', function (t) {
   dataStream.pipe(sig.payload);
   sig.on('done', function (signature) {
     t.ok(jws.verify(signature, secret), 'should verify');
+    t.ok(jws.verify(signature, 'HS256', secret), 'should verify with algorithm');
     t.end();
   });
 });
@@ -146,6 +163,8 @@ test('Streaming sign: RSA', function (t) {
   sig.on('done', function (signature) {
     t.ok(jws.verify(signature, publicKey), 'should verify');
     t.notOk(jws.verify(signature, wrongPublicKey), 'should not verify');
+    t.ok(jws.verify(signature, 'RS256', publicKey), 'should verify with algorithm');
+    t.notOk(jws.verify(signature, 'RS256', wrongPublicKey), 'should not verify with algorithm');
     t.same(jws.decode(signature).payload, readfile('data.txt'), 'got all the data');
     t.end();
   });
@@ -164,6 +183,8 @@ test('Streaming sign: RSA, predefined streams', function (t) {
   sig.on('done', function (signature) {
     t.ok(jws.verify(signature, publicKey), 'should verify');
     t.notOk(jws.verify(signature, wrongPublicKey), 'should not verify');
+    t.ok(jws.verify(signature, 'RS256', publicKey), 'should verify with algorithm');
+    t.notOk(jws.verify(signature, 'RS256', wrongPublicKey), 'should not verify with algorithm');
     t.same(jws.decode(signature).payload, readfile('data.txt'), 'got all the data');
     t.end();
   });
@@ -206,6 +227,145 @@ test('Streaming verify: ECDSA, with invalid key', function (t) {
   });
 });
 
+test('Streaming verify: ECDSA, with algorithm', function (t) {
+  const dataStream = readstream('data.txt');
+  const privateKeyStream = readstream('ec512-private.pem');
+  const publicKeyStream = readstream('ec512-public.pem');
+  const sigStream = jws.createSign({
+    header: { alg: 'ES512' },
+    payload: dataStream,
+    privateKey: privateKeyStream
+  });
+  const verifier = jws.createVerify({algorithm: 'ES512'});
+  sigStream.pipe(verifier.signature);
+  publicKeyStream.pipe(verifier.key);
+  verifier.on('done', function (valid) {
+    t.ok(valid, 'should verify');
+    t.end();
+  });
+});
+
+test('Streaming verify: ECDSA, with algorithm and invalid key', function (t) {
+  const dataStream = readstream('data.txt');
+  const privateKeyStream = readstream('ec512-private.pem');
+  const publicKeyStream = readstream('ec512-wrong-public.pem');
+  const sigStream = jws.createSign({
+    header: { alg: 'ES512' },
+    payload: dataStream,
+    privateKey: privateKeyStream
+  });
+  const verifier = jws.createVerify({
+    algorithm: 'ES512',
+    signature: sigStream,
+    publicKey: publicKeyStream,
+  });
+  verifier.on('done', function (valid) {
+    t.notOk(valid, 'should not verify');
+    t.end();
+  });
+});
+
+test('Forged HMAC signature using the RSA public key as secret', function (t) {
+  const payload = 'oh hey';
+  const forged = jws.sign({
+    header: { alg: 'HS256' },
+    payload: payload,
+    secret: rsaPublicKey
+  });
+  const forgedLowercase = jws.sign({
+    header: { alg: 'hs512' },
+    payload: payload,
+    secret: Buffer(rsaPublicKey)
+  });
+  t.notOk(jws.verify(forged, 'RS256', rsaPublicKey), 'should not verify with the expected algorithm');
+  t.notOk(jws.verify(forged, rsaPublicKey), 'should not verify with a public key as HMAC secret');
+  t.notOk(jws.verify(forged, Buffer(rsaPublicKey)), 'should not verify with a public key buffer as HMAC secret');
+  t.notOk(jws.verify(forgedLowercase, rsaPublicKey), 'should not verify a lowercase hmac algorithm');
+  t.end();
+});
+
+test('Forged unsigned token', function (t) {
+  const payload = 'oh hey';
+  const forged = jws.sign({
+    header: { alg: 'none' },
+    payload: payload
+  });
+  const forgedUppercase = jws.sign({
+    header: { alg: 'NONE' },
+    payload: payload
+  });
+  t.notOk(jws.verify(forged, 'RS256', rsaPublicKey), 'should not verify as RS256');
+  t.notOk(jws.verify(forged, 'HS256', 'shhhhh'), 'should not verify as HS256');
+  t.notOk(jws.verify(forged, rsaPublicKey), 'should not verify when a public key is supplied');
+  t.notOk(jws.verify(forged, 'shhhhh'), 'should not verify when a secret is supplied');
+  t.notOk(jws.verify(forgedUppercase, rsaPublicKey), 'should not verify an uppercase none algorithm');
+  t.end();
+});
+
+test('Streaming verify: forged HMAC signature using the RSA public key as secret', function (t) {
+  const forged = jws.sign({
+    header: { alg: 'HS256' },
+    payload: 'oh hey',
+    secret: rsaPublicKey
+  });
+  const verifier = jws.createVerify({
+    algorithm: 'RS256',
+    signature: forged,
+    publicKey: rsaPublicKey,
+  });
+  verifier.on('done', function (valid) {
+    t.notOk(valid, 'should not verify');
+    t.end();
+  });
+});
+
+test('Streaming verify: forged HMAC signature using the RSA public key as secret, no algorithm', function (t) {
+  const forged = jws.sign({
+    header: { alg: 'HS256' },
+    payload: 'oh hey',
+    secret: rsaPublicKey
+  });
+  const verifier = jws.createVerify({
+    signature: forged,
+    publicKey: readstream('rsa-public.pem'),
+  });
+  verifier.on('done', function (valid) {
+    t.notOk(valid, 'should not verify');
+    t.end();
+  });
+});
+
+test('Streaming verify: forged unsigned token', function (t) {
+  const forged = jws.sign({
+    header: { alg: 'none' },
+    payload: 'oh hey'
+  });
+  const verifier = jws.createVerify({
+    algorithm: 'RS256',
+    signature: forged,
+    publicKey: rsaPublicKey,
+  });
+  verifier.on('done', function (valid) {
+    t.notOk(valid, 'should not verify');
+    t.end();
+  });
+});
+
+test('Streaming verify: forged unsigned token, no algorithm', function (t) {
+  const forged = jws.sign({
+    header: { alg: 'none' },
+    payload: 'oh hey'
+  });
+  const verifier = jws.createVerify({
+    signature: forged,
+    publicKey: readstream('rsa-public.pem'),
+  });
+  verifier.on('done', function (valid) {
+    t.notOk(valid, 'should not verify');
+    t.end();
+  });
+});
+
 test('jws.decode: not a jws signature', function (t) {
   t.same(jws.decode('some garbage string'), null);
   t.same(jws.decode('http://sub.domain.org'), null);
@@ -230,6 +390,25 @@ test('jws.decode: missing algo in header', function (t) {
     t.same(e.code, 'MISSING_ALGORITHM');
   }
   t.end();
+});
+
+test('jws.verify: missing or invalid algorithm', function (t) {
+  const header = Buffer('{"something":"not an algo"}').toString('base64');
+  const payload = Buffer('sup').toString('base64');
+  const sig = header + '.' + payload + '.';
+  t.plan(3);
+  try { jws.verify(sig) }
+  catch (e) {
+    t.same(e.code, 'MISSING_ALGORITHM');
+  }
+  try { jws.verify(sig, undefined, 'whatever') }
+  catch (e) {
+    t.same(e.code, 'MISSING_ALGORITHM');
+  }
+  try { jws.verify(sig, 'whatever', 'whatever') }
+  catch (e) {
+    t.ok(e.message.match('"whatever" is not a valid algorithm.'));
+  }
 });
 
 

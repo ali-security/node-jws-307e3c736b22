@@ -74,6 +74,42 @@ function algoFromJWS(jwsSig) {
   return header.alg;
 }
 
+// Same pattern `jwa` uses to pick the signature family for an algorithm.
+const ALGORITHM_FAMILY_REGEX = /(RS|ES|HS|none)(256|384|512)?/i;
+const PEM_ARMOR_REGEX = /-----BEGIN [A-Z0-9 ]+-----/;
+
+function algoFamily(algorithm) {
+  if (typeof algorithm !== 'string')
+    return undefined;
+  const match = algorithm.match(ALGORITHM_FAMILY_REGEX);
+  return match ? match[1].toLowerCase() : undefined;
+}
+
+function hasSecretOrKey(secretOrKey) {
+  if (!secretOrKey)
+    return false;
+  if (typeof secretOrKey === 'string' || Buffer.isBuffer(secretOrKey))
+    return secretOrKey.length > 0;
+  return true;
+}
+
+function isPemEncoded(secretOrKey) {
+  return PEM_ARMOR_REGEX.test(toString(secretOrKey));
+}
+
+// The token header must not be able to downgrade a verification: an
+// unsigned ('none') token is never valid when a secret or key is supplied,
+// and asymmetric key material is never used as an HMAC secret.
+// See https://github.com/advisories/GHSA-gjcw-v447-2w7q (CVE-2016-1000223).
+function isAllowedHeaderAlgorithm(algorithm, secretOrKey) {
+  const family = algoFamily(algorithm);
+  if (family === 'none')
+    return !hasSecretOrKey(secretOrKey);
+  if (family === 'hs' && hasSecretOrKey(secretOrKey))
+    return !isPemEncoded(secretOrKey);
+  return true;
+}
+
 function signatureFromJWS(jwsSig) {
   return jwsSig.split('.')[2];
 }
@@ -92,11 +128,33 @@ function isValidJws(string) {
   return true;
 }
 
-function jwsVerify(jwsSig, secretOrKey) {
+function jwsVerify(jwsSig, algorithm, secretOrKey) {
+  // Legacy form: jwsVerify(jwsSig, secretOrKey), algorithm from the header.
+  if (arguments.length < 3)
+    return jwsVerifyWithHeaderAlgorithm(jwsSig, algorithm);
+  if (!algorithm) {
+    var err = new Error("Missing algorithm parameter for jws.verify");
+    err.code = "MISSING_ALGORITHM";
+    throw err;
+  }
   jwsSig = toString(jwsSig);
   const signature = signatureFromJWS(jwsSig);
   const securedInput = securedInputFromJWS(jwsSig);
-  const algo = jwa(algoFromJWS(jwsSig));
+  const algo = jwa(algorithm);
+  const header = headerFromJWS(jwsSig);
+  if (!header || header.alg !== algorithm)
+    return false;
+  return algo.verify(securedInput, signature, secretOrKey);
+}
+
+function jwsVerifyWithHeaderAlgorithm(jwsSig, secretOrKey) {
+  jwsSig = toString(jwsSig);
+  const signature = signatureFromJWS(jwsSig);
+  const securedInput = securedInputFromJWS(jwsSig);
+  const algorithm = algoFromJWS(jwsSig);
+  const algo = jwa(algorithm);
+  if (!isAllowedHeaderAlgorithm(algorithm, secretOrKey))
+    return false;
   return algo.verify(securedInput, signature, secretOrKey);
 }
 
@@ -154,6 +212,7 @@ function VerifyStream(opts) {
   const secretOrKey = opts.secret||opts.publicKey||opts.key;
   const secretStream = new DataStream(secretOrKey);
   this.readable = true;
+  this.algorithm = opts.algorithm;
   this.secret = this.publicKey = this.key = secretStream;
   this.signature = new DataStream(opts.signature);
   this.secret.once('close', function () {
@@ -168,7 +227,9 @@ function VerifyStream(opts) {
 }
 util.inherits(VerifyStream, Stream);
 VerifyStream.prototype.verify = function verify() {
-  const valid = jwsVerify(this.signature.buffer, this.key.buffer);
+  const valid = this.algorithm
+    ? jwsVerify(this.signature.buffer, this.algorithm, this.key.buffer)
+    : jwsVerify(this.signature.buffer, this.key.buffer);
   const obj = jwsDecode(this.signature.buffer);
   this.emit('done', valid, obj);
   this.emit('data', valid);
